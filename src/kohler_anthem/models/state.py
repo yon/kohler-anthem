@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from pydantic import Field, field_validator
+from pydantic_core import PydanticUseDefault
 
 from .base import KohlerBaseModel
 from .enums import ConnectionState, SystemState, WarmUpStatus
@@ -222,6 +223,14 @@ class DeviceStateData(KohlerBaseModel):
     ready: bool = Field(default=False)
     valve_state: list[ValveState] = Field(default_factory=list, alias="valveState")
     iot_active: str = Field(default="Inactive", alias="ioTActive")
+
+    @field_validator("preset_or_experience_id", "iot_active", mode="before")
+    @classmethod
+    def parse_nullable_metadata(cls, v: Any) -> Any:
+        """Use the existing field defaults when the API returns null metadata."""
+        if v is None:
+            raise PydanticUseDefault()
+        return v
 
     @field_validator("current_system_state", mode="before")
     @classmethod

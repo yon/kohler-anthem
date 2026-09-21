@@ -5,6 +5,7 @@ discovered through traffic capture and testing.
 """
 
 import pytest
+from pydantic import ValidationError
 
 from kohler_anthem.models import (
     ConnectionState,
@@ -130,6 +131,32 @@ class TestWarmUpState:
 
 class TestDeviceStateData:
     """Document DeviceStateData (inner state object) parsing."""
+
+    @pytest.mark.parametrize(
+        "data, expected_preset, expected_iot",
+        [
+            ({}, "0", "Inactive"),
+            ({"presetOrExperienceId": None, "ioTActive": None}, "0", "Inactive"),
+            ({"presetOrExperienceId": None, "ioTActive": "Active"}, "0", "Active"),
+            ({"presetOrExperienceId": "3", "ioTActive": None}, "3", "Inactive"),
+            ({"presetOrExperienceId": "3", "ioTActive": "Active"}, "3", "Active"),
+            ({"presetOrExperienceId": "", "ioTActive": ""}, "", ""),
+            ({"preset_or_experience_id": None, "iot_active": None}, "0", "Inactive"),
+        ],
+    )
+    def test_nullable_metadata(self, data, expected_preset, expected_iot):
+        """Null metadata uses missing-field defaults; strings pass through."""
+        state = DeviceStateData.model_validate(data)
+        assert state.preset_or_experience_id == expected_preset
+        assert state.iot_active == expected_iot
+        assert state.active_preset_id == (3 if expected_preset == "3" else None)
+
+    @pytest.mark.parametrize("field", ["presetOrExperienceId", "ioTActive"])
+    @pytest.mark.parametrize("value", [123, False, [], {}])
+    def test_invalid_metadata_still_rejected(self, field, value):
+        """Tolerating null must not coerce arbitrary non-string values."""
+        with pytest.raises(ValidationError):
+            DeviceStateData.model_validate({field: value})
 
     def test_current_system_state_enum(self):
         """currentSystemState maps to SystemState enum."""
