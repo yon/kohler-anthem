@@ -11,7 +11,7 @@ back here; the script exchanges the code for tokens.
 
 Steps:
 
-  1. Run this script.
+  1. Run `python3 src/kohler_anthem/b2c_signin.py url`.
   2. It prints an /authorize URL — copy it into your browser.
   3. Sign in with your Kohler account.
   4. B2C redirects to `msauth://com.kohler.hermoth/...?code=AAA&state=BBB`.
@@ -36,6 +36,7 @@ import hashlib
 import json
 import os
 import secrets
+import shlex
 import sys
 import urllib.parse
 import urllib.request
@@ -117,7 +118,7 @@ def cmd_url(args: argparse.Namespace) -> int:
     print("        That's expected. Copy the FULL URL from the address bar.")
     print()
     print("Step 4. Run:")
-    print("        python -m kohler_anthem.b2c_signin exchange '<paste-url>'")
+    print(f"        python3 {shlex.quote(sys.argv[0])} exchange '<paste-url>'")
     print()
     if not args.no_browser:
         with contextlib.suppress(Exception):
