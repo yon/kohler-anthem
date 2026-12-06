@@ -183,13 +183,19 @@ class TestKohlerAnthemClient:
                 assert customer.get_all_devices()[0].device_id == "gcs-device-1"
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("null_metadata", [False, True])
     async def test_get_device_state(
         self,
         config: KohlerConfig,
         mock_token_response: dict,
         mock_device_state_response: dict,
+        null_metadata: bool,
     ) -> None:
-        """Test get_device_state."""
+        """Device-state reads tolerate null metadata without losing valve data."""
+        if null_metadata:
+            mock_device_state_response["state"].update(
+                {"presetOrExperienceId": None, "ioTActive": None}
+            )
         with aioresponses() as m:
             m.post(config.token_url, payload=mock_token_response)
             m.get(
@@ -204,6 +210,10 @@ class TestKohlerAnthemClient:
                 assert state.is_connected is True
                 assert state.is_running is False
                 assert len(state.state.valve_state) == 1
+                assert state.state.valve_state[0].temperature_setpoint == 37.7
+                assert state.state.preset_or_experience_id == "0"
+                assert state.state.active_preset_id is None
+                assert state.state.iot_active == "Inactive"
 
     @pytest.mark.asyncio
     async def test_get_presets(
