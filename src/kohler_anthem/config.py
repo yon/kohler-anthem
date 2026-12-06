@@ -46,9 +46,8 @@ class KohlerConfig:
     # for device-control endpoints. ROPC against this policy is not supported
     # — the refresh_token must be seeded by an interactive OAuth flow.
     b2c_signin_policy: str = "B2C_1A_signin"
-    # Refresh token for the B2C_1A_signin policy. When set, the client routes
-    # /commands/* writes through this token instead of the ROPC user token.
-    # Seed via `python -m kohler_anthem.b2c_signin` or HA's config flow.
+    # Saved refresh token for the B2C_1A_signin policy. Optional: without one
+    # the client signs in with username/password before the first command.
     b2c_refresh_token: str | None = None
 
     @property

@@ -10,9 +10,8 @@ Two flows live here, one per B2C policy that Kohler's backend accepts:
   a previously-issued `B2C_1A_signin`-policy token using a stored
   `refresh_token`. Returns a user-bound token with `tfp=B2C_1A_signin`,
   the *only* token Kohler's backend accepts on `/commands/gcs/*` writes.
-  The refresh_token is seeded by an interactive OAuth flow (driven by
-  Home Assistant's config flow, or by `python -m kohler_anthem.b2c_signin`); the
-  library itself never opens a browser.
+  The first refresh_token comes from an unattended sign-in (see ``signin``),
+  which is repeated if B2C ever rejects the token.
 
 (The harness also captures an APIM mTLS service-account JWT — see
 `credential-extraction/`. That token is *not* what `/commands/*` accepts
@@ -22,16 +21,22 @@ and is no longer part of the library runtime; see
 
 from __future__ import annotations
 
+import asyncio
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import aiohttp
 
-from .exceptions import AuthenticationError
+from .exceptions import AuthenticationError, InvalidCredentialsError, SignInError
+from .signin import sign_in
 
 if TYPE_CHECKING:
     from .config import KohlerConfig
+
+# After a failed sign-in, don't try again for this long: repeated attempts
+# with a bad password can lock the account.
+SIGN_IN_COOLDOWN = 6 * 60 * 60
 
 
 @dataclass
@@ -198,12 +203,10 @@ class KohlerAuth:
 class B2CSignInAuth:
     """Refresh-token-based JWT acquisition against B2C_1A_signin policy.
 
-    The refresh_token is seeded by a one-time interactive sign-in (browser,
-    OAuth authorization-code+PKCE) that lives outside the library — either
-    Home Assistant's config flow, or the `python -m kohler_anthem.b2c_signin`
-    helper for local development.
+    Without a stored refresh_token, or once B2C rejects it, this signs in
+    again with the configured username and password.
 
-    Once seeded, this class POSTs to ``{authority}/oauth2/v2.0/token`` with
+    This class POSTs to ``{authority}/oauth2/v2.0/token`` with
     ``grant_type=refresh_token`` whenever a fresh access_token is needed.
     Kohler rotates the refresh_token on every refresh; ``current_refresh_token``
     exposes the latest one so callers can persist it (HA writes it back to
@@ -214,11 +217,9 @@ class B2CSignInAuth:
         self._config = config
         self._token: TokenInfo | None = None
         self._refresh_token: str | None = config.b2c_refresh_token or None
-
-    @property
-    def is_configured(self) -> bool:
-        """True if a refresh_token is present (seeded or fetched at runtime)."""
-        return bool(self._refresh_token)
+        self._lock = asyncio.Lock()
+        self._sign_in_failure: AuthenticationError | None = None
+        self._sign_in_retry_at = 0.0
 
     @property
     def current_refresh_token(self) -> str | None:
@@ -233,22 +234,22 @@ class B2CSignInAuth:
         return None
 
     async def refresh(self, session: aiohttp.ClientSession) -> TokenInfo:
-        """Exchange the stored refresh_token for a fresh access_token.
+        """Get a fresh access_token, signing in again if necessary.
 
         On success, ``self._refresh_token`` is updated to the new rotated
         value returned by B2C (or kept if the response omits it).
 
         Raises:
-            AuthenticationError: refresh_token missing, expired/revoked,
-                or any network error.
+            InvalidCredentialsError: the username or password was rejected.
+            SignInError: sign-in could not be completed unattended.
+            AuthenticationError: any other refresh failure or network error.
         """
+        async with self._lock:
+            return await self._refresh(session)
+
+    async def _refresh(self, session: aiohttp.ClientSession) -> TokenInfo:
         if not self._refresh_token:
-            raise AuthenticationError(
-                "B2C refresh_token not configured. Seed one via "
-                "`python -m kohler_anthem.b2c_signin url|exchange` (or HA's "
-                "config flow), then "
-                "set KOHLER_B2C_REFRESH_TOKEN."
-            )
+            return await self._sign_in()
         data = {
             "grant_type": "refresh_token",
             "client_id": self._config.client_id,
@@ -260,18 +261,34 @@ class B2CSignInAuth:
                 self._config.b2c_signin_token_url, data=data
             ) as response:
                 payload = await response.json()
-                if response.status != 200:
-                    error = payload.get("error_description") or payload.get(
-                        "error"
-                    ) or "unknown"
-                    raise AuthenticationError(
-                        f"B2C refresh failed: {error}",
-                        status_code=response.status,
-                        raw_response=payload,
-                    )
+                status = response.status
         except aiohttp.ClientError as e:
             raise AuthenticationError(f"Network error during B2C refresh: {e}") from e
 
+        if status == 400 and payload.get("error") == "invalid_grant":
+            return await self._sign_in()
+        if status != 200:
+            error = payload.get("error_description") or payload.get("error")
+            raise AuthenticationError(
+                f"B2C refresh failed: {error or 'unknown'}",
+                status_code=status,
+                raw_response=payload,
+            )
+        return self._store(payload)
+
+    async def _sign_in(self) -> TokenInfo:
+        if self._sign_in_failure and time.monotonic() < self._sign_in_retry_at:
+            raise self._sign_in_failure
+        try:
+            payload = await sign_in(self._config)
+        except (InvalidCredentialsError, SignInError) as e:
+            self._sign_in_failure = e
+            self._sign_in_retry_at = time.monotonic() + SIGN_IN_COOLDOWN
+            raise
+        self._sign_in_failure = None
+        return self._store(payload)
+
+    def _store(self, payload: dict[str, Any]) -> TokenInfo:
         # B2C rotates the refresh_token on each successful refresh; keep it.
         if payload.get("refresh_token"):
             self._refresh_token = payload["refresh_token"]
@@ -280,8 +297,9 @@ class B2CSignInAuth:
 
     async def ensure_valid_token(self, session: aiohttp.ClientSession) -> str:
         """Return a valid B2C_1A_signin access_token, refreshing if needed."""
-        if self._token is None or self._token.is_expired:
-            await self.refresh(session)
+        async with self._lock:
+            if self._token is None or self._token.is_expired:
+                await self._refresh(session)
         if self._token is None:
             raise AuthenticationError("Failed to obtain B2C_1A_signin token")
         return self._token.access_token

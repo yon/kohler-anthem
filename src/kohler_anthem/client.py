@@ -52,9 +52,7 @@ class KohlerAnthemClient:
         self._api_base = API_BASE
         self._timeout = aiohttp.ClientTimeout(total=timeout)
         self._auth = KohlerAuth(config)
-        # Second auth flow — refresh-token-backed B2C_1A_signin. Only active
-        # when config carries a refresh_token. Without it, /commands/* writes
-        # fall back to the ROPC token and will 403 against current backend RBAC.
+        # Second auth flow, for /commands/* writes
         self._b2c_auth = B2CSignInAuth(config)
         self._session: aiohttp.ClientSession | None = None
         self._owns_session = False
@@ -69,6 +67,16 @@ class KohlerAnthemClient:
         process restart can resume without a re-sign-in.
         """
         return self._b2c_auth.current_refresh_token
+
+    async def renew_command_token(self) -> None:
+        """Renew the token used for commands, signing in again if necessary.
+
+        Call periodically so the refresh_token never ages out, then persist
+        ``b2c_refresh_token``.
+        """
+        if not self._session:
+            raise ApiError("Client not connected, call connect() first")
+        await self._b2c_auth.refresh(self._session)
 
     async def __aenter__(self) -> KohlerAnthemClient:
         """Async context manager entry."""
@@ -126,12 +134,8 @@ class KohlerAnthemClient:
             raise ApiError("Client not connected, call connect() first")
 
         # /commands/* writes need a token issued by the B2C_1A_signin policy
-        # (ROPC tokens are accepted for reads but rejected with 403 on writes
-        # by Kohler's backend RBAC). When the lib config carries a
-        # refresh_token, use it; otherwise fall back to ROPC and let the call
-        # 403 with a clear log line.
-        needs_b2c_signin = endpoint.startswith(APIM_WRITE_ENDPOINT_PREFIX)
-        if needs_b2c_signin and self._b2c_auth.is_configured:
+        # (ROPC tokens get 403 from Kohler's backend RBAC).
+        if endpoint.startswith(APIM_WRITE_ENDPOINT_PREFIX):
             token = await self._b2c_auth.ensure_valid_token(self._session)
             auth_mode = "b2c_1a_signin"
         else:

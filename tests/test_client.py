@@ -23,6 +23,7 @@ def config() -> KohlerConfig:
         client_id="client-123",
         apim_subscription_key="apim-key",
         api_resource="api-resource",
+        b2c_refresh_token="saved-refresh-token",
     )
 
 
@@ -237,6 +238,7 @@ class TestKohlerAnthemClient:
         """Test turn_on_outlet."""
         with aioresponses() as m:
             m.post(config.token_url, payload=mock_token_response)
+            m.post(config.b2c_signin_token_url, payload=mock_token_response)
             m.get(
                 f"{API_BASE}/devices/api/v1/device-management/customer-device/customer-123",
                 payload=mock_customer_response,
@@ -271,6 +273,7 @@ class TestKohlerAnthemClient:
         """Test turn_off."""
         with aioresponses() as m:
             m.post(config.token_url, payload=mock_token_response)
+            m.post(config.b2c_signin_token_url, payload=mock_token_response)
             m.get(
                 f"{API_BASE}/devices/api/v1/device-management/customer-device/customer-123",
                 payload=mock_customer_response,
@@ -299,6 +302,7 @@ class TestKohlerAnthemClient:
         ]
         with aioresponses() as m:
             m.post(config.token_url, payload=mock_token_response)
+            m.post(config.b2c_signin_token_url, payload=mock_token_response)
             m.post(
                 f"{API_BASE}/platform/api/v1/commands/gcs/controlpresetorexperience",
                 payload=mock_command_response,
@@ -325,6 +329,7 @@ class TestKohlerAnthemClient:
         """Test start_warmup."""
         with aioresponses() as m:
             m.post(config.token_url, payload=mock_token_response)
+            m.post(config.b2c_signin_token_url, payload=mock_token_response)
             m.post(
                 f"{API_BASE}/platform/api/v1/commands/gcs/warmup",
                 payload=mock_command_response,

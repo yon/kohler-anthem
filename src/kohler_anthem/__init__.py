@@ -32,7 +32,9 @@ from .exceptions import (
     ApiError,
     AuthenticationError,
     DeviceNotFoundError,
+    InvalidCredentialsError,
     KohlerAnthemError,
+    SignInError,
 )
 from .models import (
     CommandResponse,
@@ -87,6 +89,7 @@ __all__ = [
     "DeviceStateData",
     "FlowUnit",
     "Home",
+    "InvalidCredentialsError",
     "KohlerAnthemClient",
     "KohlerAnthemError",
     "KohlerAuth",
@@ -100,6 +103,7 @@ __all__ = [
     "OutletType",
     "Preset",
     "PresetResponse",
+    "SignInError",
     "SystemState",
     "TemperatureUnit",
     "TokenInfo",
@@ -124,4 +128,4 @@ __all__ = [
     "outlet_to_mode",
 ]
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

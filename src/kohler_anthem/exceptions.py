@@ -48,6 +48,10 @@ class InvalidCredentialsError(AuthenticationError):
     """Invalid username or password."""
 
 
+class SignInError(AuthenticationError):
+    """The unattended sign-in could not be completed."""
+
+
 class ApiError(KohlerAnthemError):
     """API request failed."""
 
